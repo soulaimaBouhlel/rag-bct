@@ -7,22 +7,6 @@ LAW_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# Arabic law citation: "القانون عدد 35 لسنة 2016" (law n°35 of the year
-# 2016 -> "2016-35"). Note the number comes BEFORE the year, unlike the
-# French "loi n°2016-35". Docling's text layer for the Arabic PDFs is
-# noisy: letters get split by stray spaces and the "ن" glyph is often
-# duplicated or dropped ("الق نانون ع ندد 48 لسننن ن  نة 2016", "لس ة 2026",
-# "لسنة :2026", "لس ة )2026"), so each word tolerates inner spaces and
-# repeated/missing "ن". "قانون المالية لسنة 2026" (no "عدد") is a
-# finance-law title, not a numbered law, and is deliberately not matched.
-ARABIC_LAW_PATTERN = re.compile(
-    r"ق\s*ن*\s*ا\s*ن\s*و\s*ن"          # قانون (optionally preceded by ال)
-    r"\s+ع\s*ن*\s*د\s*ن*\s*د"          # عدد
-    r"\s+(\d{1,4})"                    # law number
-    r"\s+ل\s*س[\sن]*ة"                 # لسنة
-    r"[\s:()]*(\d{4})"                 # year
-)
-
 CIRCULAR_PATTERN = re.compile(
     r"circulaire(?:\s+aux\s+banques(?:\s+et\s+aux\s+établissements\s+financiers)?)?"
     r"\s+n[°º]?\s*"
@@ -86,20 +70,14 @@ def extract_laws(text: str) -> list[str]:
         loi n°2016-35
         loi n°2016-48
         loi n°94-14
-        القانون عدد 35 لسنة 2016   (Arabic, number before year)
     """
 
-    refs = [
+    matches = LAW_PATTERN.findall(text)
+
+    return _dedupe_preserve_order([
         f"{_normalize_year(year)}-{_normalize_number(number)}"
-        for year, number in LAW_PATTERN.findall(text)
-    ]
-
-    refs.extend(
-        f"{year}-{_normalize_number(number)}"
-        for number, year in ARABIC_LAW_PATTERN.findall(text)
-    )
-
-    return _dedupe_preserve_order(refs)
+        for year, number in matches
+    ])
 
 
 def extract_circulars(text: str) -> list[str]:

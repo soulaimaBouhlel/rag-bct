@@ -231,7 +231,7 @@ def post_process_signatures(chunks: List[Chunk]) -> List[Chunk]:
         # so strip it before extracting references — same self-reference
         # issue as in flush().
         if chunk.chunk_index == 1:
-            refs_source = strip_article_heading(article_body)
+            refs_source = "\n".join(article_body.split("\n")[1:])
         else:
             refs_source = article_body
 
@@ -302,16 +302,9 @@ def strip_markdown(line: str) -> str:
 
 
 def _is_title_line(clean: str) -> bool:
-    """
-    Document title line: "CIRCULAIRE ...", "Note aux Banques ...", or the
-    Arabic "منشور ..." (circular) / "مذكرة ..." (note).
-    """
+    """Document title line: "CIRCULAIRE ..." or "Note aux Banques ..."."""
     lower = clean.lower()
-    return (
-        "circulaire" in lower
-        or lower.startswith("note aux")
-        or clean.startswith(("منشور", "مذكرة"))
-    )
+    return "circulaire" in lower or lower.startswith("note aux")
 
 
 def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
@@ -383,85 +376,12 @@ def _normalize_line(line: str) -> str:
     return s.lower()
 
 
-# Arabic article heading: "الفصل N" / "الفصل الأول" ("Article N" /
-# "Article premier"). Docling's Arabic text layer is noisy, so the word
-# may carry repeated or detached "ل" ("الفصللللل -3", "الفصلل لل -8"),
-# and the number is usually framed by a dash on either side
-# ("الفصل 2 -", "الفصل -6", "الفصل - 13", "الفصل الأول-").
-_AR_ARTICLE_WORD = r"الفص+ل+(?:\s+ل+)*"
-
-ARABIC_ARTICLE_PATTERN = re.compile(
-    rf"^{_AR_ARTICLE_WORD}\s*[-–:]?\s*(\d+|الأول)(?=$|[\s\-–:.])"
-)
-
-# An article heading that Docling glued onto the end of the previous
-# article's paragraph ("... الأخرى. الفصل 2 -يتق ..."). Only the
-# dash-framed form counts, so in-text references such as "بالفصل 7 من"
-# or "الفصل 59 من قانون المالية" are never split off. The lookbehind
-# requires whitespace or punctuation before "الفصل", which also rules
-# out prefixed forms such as "بالفصل".
-_ARABIC_INLINE_ARTICLE = re.compile(
-    rf"(?<=[\s.،:])(?={_AR_ARTICLE_WORD}\s*(?:-\s*\d+|\d+\s*-))"
-)
-
-ARABIC_ANNEX_PATTERN = re.compile(r"^(?:ال)?ملحق\b")
-
-
-def _normalize_arabic_line(line: str) -> str:
-    """Strip markdown headings, bold and leading list dashes."""
-    s = re.sub(r"^#+\s*", "", line.strip())
-    s = re.sub(r"\*\*", "", s)
-    return re.sub(r"^[-–\s]+", "", s)
-
-
-def detect_arabic_article(line: str) -> Optional[tuple[int, str]]:
-    """Detect an Arabic article heading ("الفصل 4", "الفصل الأول")."""
-    m = ARABIC_ARTICLE_PATTERN.match(_normalize_arabic_line(line))
-    if not m:
-        return None
-
-    label = m.group(1)
-    if label == "الأول":
-        return 1, "الأول"
-
-    return int(label), label
-
-
-def split_inline_arabic_articles(line: str) -> list[str]:
-    """
-    Split a line wherever an Arabic article heading starts mid-line,
-    so each article begins on its own line for detect_article().
-    Lines without such a heading are returned unchanged.
-    """
-    parts = _ARABIC_INLINE_ARTICLE.split(line)
-    return [p.rstrip() for p in parts if p.strip()] or [line]
-
-
-def strip_article_heading(text: str) -> str:
-    """
-    Remove an article's own heading before reference extraction, so the
-    chunk doesn't register a reference to its own article number.
-
-    French headings ("Article 1") sit on their own line, which is
-    dropped whole. Arabic articles usually share one line with their
-    heading ("الفصل الأول -يمكن ... القانون عدد 5 لسنة 2026"), so only
-    the heading prefix is removed there and the body is kept.
-    """
-    lines = text.split("\n")
-    m = ARABIC_ARTICLE_PATTERN.match(_normalize_arabic_line(lines[0]))
-    if m:
-        rest = _normalize_arabic_line(lines[0])[m.end():]
-        return "\n".join([rest] + lines[1:])
-
-    return "\n".join(lines[1:])
-
-
 def detect_article(line: str) -> Optional[tuple[int, str]]:
-    """Detect article heading (French "Article N" or Arabic "الفصل N")."""
+    """Detect article heading."""
     clean = _normalize_line(line)
     m = re.match(r"^article\s+(\d+|premier)", clean)
     if not m:
-        return detect_arabic_article(line)
+        return None
 
     label = m.group(1)
     if label == "premier":
@@ -479,9 +399,8 @@ def detect_chapter(line: str) -> Optional[str]:
 
 
 def is_annex(line: str) -> bool:
-    """Detect annex heading (French "ANNEXE", Arabic "الملحق")."""
-    clean = _normalize_line(line)
-    return clean.startswith("annexe") or bool(ARABIC_ANNEX_PATTERN.match(clean))
+    """Detect annex heading."""
+    return _normalize_line(line).startswith("annexe")
 
 
 # ─────────────────────────────
@@ -498,11 +417,7 @@ def chunk_markdown(
     Chunk markdown (no signature detection).
     Signatures will be extracted via post-processing.
     """
-    lines = [
-        part
-        for raw_line in markdown.splitlines()
-        for part in split_inline_arabic_articles(raw_line)
-    ]
+    lines = markdown.splitlines()
     stem = Path(source_file).stem
 
     title, objet = extract_title_and_objet(lines)
@@ -562,7 +477,7 @@ def chunk_markdown(
                 # chunk doesn't register a reference to its own article
                 # number (e.g. "Article 1" heading matching as if the
                 # body referenced "article 1" elsewhere).
-                body_for_refs = strip_article_heading(part)
+                body_for_refs = "\n".join(part.split("\n")[1:])
             else:
                 body_for_refs = part
 
@@ -624,12 +539,6 @@ def chunk_markdown(
 
         # ARTICLE DETECTION
         art = detect_article(line)
-        # Inside an Arabic annex, "الفصل N" headings are clauses of the
-        # model contracts the annex contains, not articles of the
-        # circular: keep them in the annex chunk instead of creating
-        # duplicate "article-1", "article-2", ... chunks.
-        if art and state == "annex" and detect_arabic_article(line):
-            art = None
         if art:
             flush(state, cur_article, cur_label, annex_counter)
             state = "article"
