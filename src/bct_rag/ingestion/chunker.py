@@ -295,6 +295,12 @@ def post_process_signatures(chunks: List[Chunk]) -> List[Chunk]:
 # METADATA EXTRACTION
 # ─────────────────────────────
 
+def strip_markdown(line: str) -> str:
+    """Remove leading "#" heading markers and "**" bold markers."""
+    s = re.sub(r"^#+\s*", "", line.strip())
+    return s.replace("**", "").strip()
+
+
 def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
     """Extract title and objet."""
     title = ""
@@ -302,7 +308,11 @@ def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
     in_objet = False
 
     for line in lines[:80]:
-        clean = line.strip()
+        # Strip Markdown heading/bold markers first: Docling emits
+        # "## CIRCULAIRE AUX BANQUES ..." and those markers otherwise end
+        # up in the stored title (Qdrant payload, Neo4j Circular.title)
+        # and defeat the "le gouverneur" check below.
+        clean = strip_markdown(line)
 
         if not title and "circulaire" in clean.lower():
             title = clean

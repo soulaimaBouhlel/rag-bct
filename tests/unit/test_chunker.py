@@ -119,3 +119,24 @@ def test_chunk_arabic_document_into_articles_and_annex():
 
     header = next(c for c in chunks if c.chunk_type == "header")
     assert header.references["laws"] == ["2016-35"]
+
+
+# ─────────────────────────────
+# TITLE / OBJET (Markdown stripping)
+# ─────────────────────────────
+
+def test_title_and_objet_have_no_markdown_markers():
+    from src.bct_rag.ingestion.chunker import extract_title_and_objet
+
+    lines = [
+        "## CIRCULAIRE AUX BANQUES N° 2026-1",
+        "",
+        "Objet :",
+        "## Le Gouverneur de la Banque Centrale de Tunisie,",
+        "**Réglementation des conditions de banque.**",
+    ]
+
+    title, objet = extract_title_and_objet(lines)
+
+    assert title == "CIRCULAIRE AUX BANQUES N° 2026-1"
+    assert objet == "Réglementation des conditions de banque."
