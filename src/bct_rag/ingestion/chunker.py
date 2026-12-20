@@ -301,6 +301,19 @@ def strip_markdown(line: str) -> str:
     return s.replace("**", "").strip()
 
 
+def _is_title_line(clean: str) -> bool:
+    """
+    Document title line: "CIRCULAIRE ...", "Note aux Banques ...", or the
+    Arabic "منشور ..." (circular) / "مذكرة ..." (note).
+    """
+    lower = clean.lower()
+    return (
+        "circulaire" in lower
+        or lower.startswith("note aux")
+        or clean.startswith(("منشور", "مذكرة"))
+    )
+
+
 def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
     """Extract title and objet."""
     title = ""
@@ -314,16 +327,22 @@ def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
         # and defeat the "le gouverneur" check below.
         clean = strip_markdown(line)
 
-        if not title and "circulaire" in clean.lower():
+        if not title and _is_title_line(clean):
             title = clean
 
-        if clean.lower().startswith("objet"):
-            in_objet = True
+        if not objet and clean.lower().startswith("objet"):
             if ":" in clean:
                 objet = clean.split(":", 1)[1].strip()
+            # "Objet : <text>" on one line is complete; only a bare
+            # "Objet :" means the subject is on a following line.
+            in_objet = not objet
             continue
 
-        if in_objet and clean and not any(
+        # Separator lines such as "***" or "---***---" carry no text.
+        if not re.search(r"\w", clean):
+            continue
+
+        if in_objet and not any(
             clean.lower().startswith(x) for x in ["le gouverneur", "vu ", "décide"]
         ):
             objet = clean

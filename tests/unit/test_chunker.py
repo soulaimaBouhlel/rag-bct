@@ -140,3 +140,44 @@ def test_title_and_objet_have_no_markdown_markers():
 
     assert title == "CIRCULAIRE AUX BANQUES N° 2026-1"
     assert objet == "Réglementation des conditions de banque."
+
+
+def test_inline_objet_is_not_overwritten_by_following_lines():
+    from src.bct_rag.ingestion.chunker import extract_title_and_objet
+
+    lines = [
+        "## CIRCULAIRE AUX BANQUES ET AUX ETABLISSEMENTS FINANCIERS N °2026-3",
+        "",
+        "Objet : Distribution des dividendes au titre de l'exercice 2025.",
+        "",
+        "## Le Gouverneur de la Banque Centrale de Tunisie,",
+        "Considérant que les banques ...",
+    ]
+
+    assert extract_title_and_objet(lines)[1] == (
+        "Distribution des dividendes au titre de l'exercice 2025."
+    )
+
+
+def test_objet_skips_separator_lines():
+    from src.bct_rag.ingestion.chunker import extract_title_and_objet
+
+    lines = ["Objet :", "***", "Mise en circulation d'un nouveau billet."]
+
+    assert extract_title_and_objet(lines)[1] == "Mise en circulation d'un nouveau billet."
+
+
+@pytest.mark.parametrize(
+    "first_line",
+    [
+        "## Note aux Banques et à l'Office National des Postes N° 2026 - 43",
+        "## منشور إلى البنوك عدد 6 لسنة 2026",
+        "## مذكرة إلى الوسطاء   المقبولين والمؤسسات   المالية عدد 166 لسنة 2026",
+    ],
+)
+def test_note_and_arabic_titles_are_detected(first_line):
+    from src.bct_rag.ingestion.chunker import extract_title_and_objet
+
+    title, _ = extract_title_and_objet(["Tunis, le 16 février 2026", first_line])
+
+    assert title == first_line.removeprefix("## ")
