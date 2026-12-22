@@ -11,6 +11,7 @@ from src.bct_rag.embedding.embedder import embed
 
 from src.bct_rag.retrieval.parent_child import (
     get_parent_id,
+    cap_parent_children,
     group_hits_by_parent,
     merge_children,
 )
@@ -139,7 +140,12 @@ class Retriever:
                 # keep the originally retrieved children.
                 all_children = matched_children
 
-            text = merge_children(all_children)
+            kept, truncated = cap_parent_children(
+                all_children,
+                matched_children,
+            )
+
+            text = merge_children(kept)
 
             best_score = max(
                 hit["score"]
@@ -155,6 +161,8 @@ class Retriever:
             parent_payload["text"] = text
             parent_payload["parent_chunk"] = parent_id
             parent_payload["num_chunks"] = len(all_children)
+            parent_payload["chunks_kept"] = len(kept)
+            parent_payload["parent_truncated"] = truncated
 
             parents.append(
                 {
