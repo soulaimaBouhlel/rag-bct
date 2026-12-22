@@ -58,3 +58,36 @@ def test_note_titles_are_detected(first_line):
     title, _ = extract_title_and_objet(["Tunis, le 16 février 2026", first_line])
 
     assert title == first_line.removeprefix("## ")
+
+
+def test_title_split_over_two_lines_is_joined():
+    # Real Docling output of Cir_2021_05_fr.pdf
+    lines = [
+        "## CIRCULAIRE",
+        "",
+        "## AUX BANQUES ET AUX ETABLISSMENTS FINANCIERS N° 2021-05",
+        "",
+        "Objet",
+        "",
+        ": Cadre de gouvernance des banques et des établissements financiers.",
+    ]
+
+    title, objet = extract_title_and_objet(lines)
+
+    assert title == "CIRCULAIRE AUX BANQUES ET AUX ETABLISSMENTS FINANCIERS N° 2021-05"
+    assert objet == "Cadre de gouvernance des banques et des établissements financiers."
+
+
+def test_objet_colon_on_its_own_line_is_stripped():
+    # Real Docling output of Cir_2018_06_fr.pdf
+    lines = [
+        "## CIRCULAIRE AUX BANQUES ET AUX ETABLISSEMENTS FINANCIERS N°2018-06",
+        "Objet",
+        ": Normes d'adéquation des fonds propres.",
+        "## Le Gouverneur de la Banque Centrale de Tunisie,",
+    ]
+
+    assert extract_title_and_objet(lines) == (
+        "CIRCULAIRE AUX BANQUES ET AUX ETABLISSEMENTS FINANCIERS N°2018-06",
+        "Normes d'adéquation des fonds propres.",
+    )

@@ -320,8 +320,15 @@ def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
         # and defeat the "le gouverneur" check below.
         clean = strip_markdown(line)
 
+        # A title split over two lines ("CIRCULAIRE" / "AUX BANQUES ...
+        # N° 2021-05"): join the bare first line with the next one.
+        if title.lower() == "circulaire" and clean:
+            title = f"{title} {clean}"
+            continue
+
         if not title and _is_title_line(clean):
             title = clean
+            continue
 
         if not objet and clean.lower().startswith("objet"):
             if ":" in clean:
@@ -338,7 +345,9 @@ def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
         if in_objet and not any(
             clean.lower().startswith(x) for x in ["le gouverneur", "vu ", "décide"]
         ):
-            objet = clean
+            # "Objet" and ":" can sit on separate lines, leaving the
+            # subject line as ": Normes d'adéquation ...".
+            objet = clean.lstrip(":").strip()
             break
 
     return title, objet
