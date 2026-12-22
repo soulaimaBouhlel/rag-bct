@@ -94,13 +94,15 @@
     "category": "cross_doc",
     "question": "Quelles circulaires se basent à la fois sur la loi n°2016-35 et sur la loi n°2016-48 ?",
     "expected_chunks": [
+      "Cir_2018_06_fr-preamble",
+      "Cir_2021_05_fr-preamble",
       "Cir_2026_01_fr-preamble",
       "Cir_2026_02_fr-preamble",
       "Cir_2026_03_fr-preamble",
       "Cir_2026_04_fr-preamble",
       "Cir_2026_05_fr-preamble"
     ],
-    "facts": ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05"],
+    "facts": ["2018-06", "2021-05", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05"],
     "circulars": [],
     "forbidden": ["2026-43"]
   },
