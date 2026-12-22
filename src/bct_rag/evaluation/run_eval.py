@@ -62,7 +62,16 @@ def load_golden_set(path: Path = GOLDEN_SET) -> list[dict]:
 
 def evaluate_item(item: dict, use_graph: bool, ask_fn) -> dict:
     start = time.perf_counter()
-    result = ask_fn(item["question"], use_graph=use_graph)
+
+    try:
+        result = ask_fn(item["question"], use_graph=use_graph)
+    except Exception as exc:
+        # One failing question (e.g. an Ollama ReadTimeout) must not throw
+        # away the whole run: record it and move on.
+        elapsed = time.perf_counter() - start
+        print(f"  ⚠ {item['id']} failed after {elapsed:.0f}s: {type(exc).__name__}: {exc}")
+        return error_row(item, exc, elapsed)
+
     latency = time.perf_counter() - start
 
     docs = result["docs"]
@@ -90,6 +99,38 @@ def evaluate_item(item: dict, use_graph: bool, ask_fn) -> dict:
     return row
 
 
+SCORE_KEYS = [
+    "hit", "recall", "precision", "rr",
+    "abstained", "fact_recall", "correct", "citation_ok",
+    "hallucination", "false_abstention",
+]
+
+
+def error_row(item: dict, exc: Exception, elapsed: float) -> dict:
+    """
+    Row for a question whose pipeline call raised. Every score is None,
+    so aggregate() leaves it out of the averages instead of counting it
+    as a wrong answer; the report lists it separately.
+    """
+
+    row = {
+        "id": item["id"],
+        "category": item.get("category"),
+        "should_abstain": item.get("should_abstain", False),
+        "route": "error",
+        "answer": None,
+        "error": f"{type(exc).__name__}: {exc}",
+        "retrieved": [],
+        "graph_context_chars": None,
+        "latency_s": None,
+        "error_after_s": round(elapsed, 2),
+        "forbidden": [],
+    }
+    row.update({key: None for key in SCORE_KEYS})
+
+    return row
+
+
 def run(items: list[dict], ask_fn=None) -> dict:
     if ask_fn is None:
         from src.bct_rag.pipeline import ask_detailed as ask_fn
@@ -105,7 +146,10 @@ def run(items: list[dict], ask_fn=None) -> dict:
 
         report["phases"][phase] = rows
         summary = aggregate(rows)
-        llm_latencies = [r["latency_s"] for r in rows if r["route"] != "graph_router"]
+        summary["errors"] = sum(1 for r in rows if r["route"] == "error")
+        llm_latencies = [
+            r["latency_s"] for r in rows if r["route"] not in ("graph_router", "error")
+        ]
         summary["mean_latency_llm_s"] = (
             round(sum(llm_latencies) / len(llm_latencies), 3) if llm_latencies else None
         )
@@ -126,6 +170,10 @@ def _fmt(value) -> str:
     return f"{value:.2f}" if isinstance(value, float) else str(value)
 
 
+def _cell(row: dict, key: str) -> str:
+    return "⚠️ error" if row["route"] == "error" else _fmt(row[key])
+
+
 def to_markdown(report: dict) -> str:
     p1, p2 = report["summary"]["phase1_vector"], report["summary"]["phase2_graph"]
 
@@ -133,6 +181,15 @@ def to_markdown(report: dict) -> str:
         "# Phase 1 (vector) vs Phase 2 (graph-enhanced)",
         "",
         f"Questions: {p1['questions']}",
+    ]
+
+    if p1["errors"] or p2["errors"]:
+        lines.append(
+            f"Errors: Phase 1 {p1['errors']}, Phase 2 {p2['errors']} "
+            "(excluded from every average, see \"Errors\" below)"
+        )
+
+    lines += [
         "",
         "| Metric | Phase 1 | Phase 2 |",
         "|---|---|---|",
@@ -167,10 +224,33 @@ def to_markdown(report: dict) -> str:
 
     for r1, r2 in zip(report["phases"]["phase1_vector"], report["phases"]["phase2_graph"]):
         lines.append(
-            f"| {r1['id']} | {r1['category']} | {_fmt(r1['correct'])} | {_fmt(r2['correct'])} "
-            f"| {_fmt(r1['hallucination'])} | {_fmt(r2['hallucination'])} "
-            f"| {_fmt(r1['hit'])} | {r2['route']} |"
+            f"| {r1['id']} | {r1['category']} | {_cell(r1, 'correct')} | {_cell(r2, 'correct')} "
+            f"| {_cell(r1, 'hallucination')} | {_cell(r2, 'hallucination')} "
+            f"| {_cell(r1, 'hit')} | {r2['route']} |"
         )
+
+    errors = [
+        (phase, row)
+        for phase, rows in report["phases"].items()
+        for row in rows
+        if row["route"] == "error"
+    ]
+
+    if errors:
+        lines += [
+            "",
+            "## Errors",
+            "",
+            "These questions raised instead of answering. They are excluded",
+            "from every average above, not counted as wrong answers.",
+            "",
+            "| Phase | Question | Error | After (s) |",
+            "|---|---|---|---|",
+        ]
+
+        for phase, row in errors:
+            message = row["error"].replace("|", "\\|")
+            lines.append(f"| {phase} | {row['id']} | {message} | {_fmt(row['error_after_s'])} |")
 
     return "\n".join(lines) + "\n"
 
