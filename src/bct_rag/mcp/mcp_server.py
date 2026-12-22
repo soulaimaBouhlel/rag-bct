@@ -15,7 +15,8 @@ def search_regulations(question: str) -> str:
     It has been generated with strict grounding rules (no inference, no
     reinterpretation of legal thresholds, no invented values). For
     questions about which documents reference which laws or each other
-    (e.g. "which circulars cite law X but not law Y"), the answer may
+    (e.g. "which circulars cite law X but not law Y", "which laws is
+    circular X based on"), the answer may
     come directly from the regulatory knowledge graph rather than from
     generated text — treat it with the same authority either way.
 

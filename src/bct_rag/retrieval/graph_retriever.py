@@ -109,6 +109,23 @@ class GraphRetriever:
             {"law_ref": law_ref, "excluded_law_ref": excluded_law_ref},
         )
 
+    def find_laws_of_circular(self, circular_ref: str):
+        """
+        Laws cited by one circular, or [] if the circular is not in the
+        graph. A circular with no cited law returns one row with an
+        empty list, so "unknown circular" and "no law" stay distinct.
+        """
+
+        query = """
+        MATCH (c:Circular {reference: $circular_ref})
+        OPTIONAL MATCH (c)-[:REFERENCES]->(l:Law)
+        WITH c, l ORDER BY l.reference
+        RETURN c.reference AS circular_reference,
+               collect(l.reference) AS laws
+        """
+
+        return self.client.execute(query, {"circular_ref": circular_ref})
+
     def close(self):
 
         self.client.close()
