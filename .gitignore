@@ -75,3 +75,5 @@ neo4j_data/
 
 # Evaluation reports
 eval_results/
+report_evidence/
+tests/evaluation/
