@@ -7,9 +7,11 @@ are not isolated unit tests with mocks. Run with:
 
     PYTHONPATH=. pytest tests/integration/test_graph_retrieval.py -v
 
-Graph structure tests assert against the specific counts verified
-during development (9 circulars, 10 laws, etc.) — if you re-ingest
-new PDFs, these counts will legitimately need updating.
+Graph structure tests compare Neo4j against counts recomputed from
+data/chunks.json (tests/graph_expectations.py, same rules as
+src/bct_rag/graph/build_graph.py), so re-ingesting PDFs no longer
+requires editing numbers here. A failure means the graph and
+chunks.json disagree: rebuild the graph after regenerating the chunks.
 """
 
 import pytest
@@ -18,6 +20,14 @@ from src.bct_rag.graph.client import GraphClient
 from src.bct_rag.retrieval.graph_retriever import GraphRetriever
 from src.bct_rag.retrieval.retriever import retrieve, graph_enhanced_retrieve
 from src.bct_rag.pipeline import ask
+from tests.graph_expectations import (
+    circulars_citing_law,
+    expected_graph,
+    load_chunks,
+)
+
+
+CHUNKS = load_chunks()
 
 
 # ─────────────────────────────
@@ -44,8 +54,8 @@ def graph_retriever():
 
 def test_node_counts(graph_client):
     """
-    Confirms the graph was built with the expected node counts,
-    verified manually during Phase 2B development.
+    The graph holds exactly the nodes build_graph.py derives from
+    data/chunks.json (signature chunks get no Chunk node).
     """
 
     counts = {
@@ -55,11 +65,12 @@ def test_node_counts(graph_client):
         )
     }
 
-    assert counts.get("Circular") == 9
-    assert counts.get("Law") == 10
-    assert counts.get("Article") == 37
-    assert counts.get("Annex") == 4
-    assert counts.get("Chunk") == 121
+    expected = expected_graph(CHUNKS)["nodes"]
+
+    for label, n in expected.items():
+        assert counts.get(label, 0) == n, (
+            f"{label}: graph has {counts.get(label, 0)}, chunks.json implies {n}"
+        )
 
 
 def test_relationship_counts(graph_client):
@@ -71,11 +82,15 @@ def test_relationship_counts(graph_client):
         )
     }
 
-    assert counts.get("CONTAINS") == 41
-    assert counts.get("REPRESENTED_BY") == 121
-    assert counts.get("REFERENCES") == 19
+    expected = expected_graph(CHUNKS)["relationships"]
+
+    for rel in ("CONTAINS", "REPRESENTED_BY", "REFERENCES"):
+        assert counts.get(rel, 0) == expected[rel], (
+            f"{rel}: graph has {counts.get(rel, 0)}, chunks.json implies {expected[rel]}"
+        )
+
     # AMENDS: confirmed zero on this corpus (no active amendment
-    # clauses in the 8 ingested documents) — this asserts the
+    # clauses in the ingested documents) — this asserts the
     # machinery is inert, not broken, on real data.
     assert counts.get("AMENDS") is None
 
@@ -96,7 +111,7 @@ def test_no_self_referencing_circular(graph_client):
 def test_law_2016_35_cited_by_all_circulars(graph_client):
     """
     Regression test for the shared-law finding: Law 2016-35 (the BCT
-    statute) is cited by all 6 real circulars/notes in the corpus.
+    statute) is cited by every circular/note whose chunks cite it.
     """
 
     result = graph_client.execute(
@@ -106,7 +121,7 @@ def test_law_2016_35_cited_by_all_circulars(graph_client):
         """
     )
 
-    assert result[0]["n"] == 6
+    assert result[0]["n"] == len(circulars_citing_law(CHUNKS, "2016-35"))
 
 
 def test_circular_2026_43_cites_2016_35_but_not_2016_48(graph_client):
@@ -125,6 +140,20 @@ def test_circular_2026_43_cites_2016_35_but_not_2016_48(graph_client):
     )
 
     assert len(result) == 1
+
+
+def test_circular_titles_have_no_markdown(graph_client):
+    """
+    Regression test: titles used to be stored as "## CIRCULAIRE ...".
+    """
+
+    titles = [
+        row["title"]
+        for row in graph_client.execute("MATCH (c:Circular) RETURN c.title AS title")
+    ]
+
+    assert titles and all(titles)
+    assert not any(t.startswith("#") for t in titles)
 
 
 # ─────────────────────────────

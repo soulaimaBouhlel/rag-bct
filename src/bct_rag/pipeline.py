@@ -1,7 +1,5 @@
 import re
 
-from src.bct_rag.ingestion.pipeline import run as ingest
-from src.bct_rag.indexing.index_qdrant import main as index_qdrant
 from src.bct_rag.retrieval.retriever import retrieve, graph_enhanced_retrieve
 from src.bct_rag.retrieval.graph_retriever import format_graph_context, GraphRetriever
 from src.bct_rag.llm.generator import generate
@@ -55,7 +53,69 @@ def _try_law_diff_query(question: str):
     return f"Circulaire(s) se basant sur la loi n°{law_a} mais pas sur la loi n°{law_b} : {circulars}"
 
 
+# "Sur quelles lois se fonde la circulaire 2026-3 ?" / "Which laws is
+# circular 2026-03 based on?": the question asks for LAWS ...
+_LAWS_QUESTION_PATTERN = re.compile(
+    r"\b(?:quelles?|which|what)\s+(?:sont\s+les\s+)?(?:lois|laws?)\b",
+    re.IGNORECASE,
+)
+
+# ... of ONE circular or note, written 2026-3, 2026-03, n°2026-3, 2026/3.
+_CIRCULAR_REF_PATTERN = re.compile(
+    r"\b(?:circulaire|circular|note)\s*(?:n\s*°\s*|no\.?\s*)?(\d{4})\s*[-/]\s*(\d{1,3})\b",
+    re.IGNORECASE,
+)
+
+
+def _try_circular_laws_query(question: str):
+    """
+    Answer "which laws does circular X rely on" from the graph's
+    Circular -[:REFERENCES]-> Law edges.
+
+    The graph context already carries these edges, but the local 7B
+    model does not reliably use them (it answered with an unrelated
+    article of another circular), so this lookup bypasses generation,
+    like _try_law_diff_query. Returns None when the question has
+    another shape or names a circular the graph does not contain, so
+    the normal retrieval + generation path still handles it.
+    """
+
+    if not _LAWS_QUESTION_PATTERN.search(question):
+        return None
+
+    refs = _CIRCULAR_REF_PATTERN.findall(question)
+    if len(refs) != 1:
+        return None
+
+    year, number = refs[0]
+    circular_ref = f"{year}-{number.zfill(2)}"
+
+    gr = GraphRetriever()
+    rows = gr.find_laws_of_circular(circular_ref)
+    gr.close()
+
+    if not rows:
+        return None
+
+    laws = rows[0]["laws"]
+
+    if not laws:
+        return f"Le texte {circular_ref} ne cite aucune loi dans le corpus."
+
+    law_list = ", ".join(f"loi n°{law}" for law in laws)
+
+    return (
+        f"Answer:\n- La circulaire {circular_ref} se fonde sur : {law_list}.\n\n"
+        f"Sources:\n- Circular {circular_ref} (graphe de connaissances, relations REFERENCES)"
+    )
+
+
 def run():
+    # Imported here so that querying (ask / MCP / evaluation) does not
+    # require the heavy ingestion dependencies (docling, OCR).
+    from src.bct_rag.ingestion.pipeline import run as ingest
+    from src.bct_rag.indexing.index_qdrant import main as index_qdrant
+
     print("=" * 70)
     print("BCT RAG PIPELINE")
     print("=" * 70)
@@ -67,27 +127,52 @@ def run():
     print("\nPipeline completed successfully.")
 
 
-def ask(question: str, use_graph: bool = False):
+def ask_detailed(question: str, use_graph: bool = False) -> dict:
+    """
+    Same logic as ask(), but returns everything the evaluation needs:
+    the answer, the retrieved documents, the graph context and which
+    route produced the answer ("vector", "graph_enhanced" or
+    "graph_router").
+    """
 
     if use_graph:
 
         graph_answer = _try_law_diff_query(question)
+        if graph_answer is None:
+            graph_answer = _try_circular_laws_query(question)
         if graph_answer is not None:
-            return graph_answer
+            return {
+                "answer": graph_answer,
+                "docs": [],
+                "graph_context": None,
+                "route": "graph_router",
+            }
 
         enriched = graph_enhanced_retrieve(question)
         docs = [item["vector_result"] for item in enriched]
         graph_context = format_graph_context(enriched)
+        route = "graph_enhanced"
 
     else:
         docs = retrieve(question)
         graph_context = None
+        route = "vector"
 
     print(f"Retrieved {len(docs)} chunks, generating answer...")
 
     answer = generate(question, docs, graph_context=graph_context)
 
-    return answer
+    return {
+        "answer": answer,
+        "docs": docs,
+        "graph_context": graph_context,
+        "route": route,
+    }
+
+
+def ask(question: str, use_graph: bool = False):
+
+    return ask_detailed(question, use_graph=use_graph)["answer"]
 
 
 if __name__ == "__main__":

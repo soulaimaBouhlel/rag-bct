@@ -295,6 +295,18 @@ def post_process_signatures(chunks: List[Chunk]) -> List[Chunk]:
 # METADATA EXTRACTION
 # ─────────────────────────────
 
+def strip_markdown(line: str) -> str:
+    """Remove leading "#" heading markers and "**" bold markers."""
+    s = re.sub(r"^#+\s*", "", line.strip())
+    return s.replace("**", "").strip()
+
+
+def _is_title_line(clean: str) -> bool:
+    """Document title line: "CIRCULAIRE ..." or "Note aux Banques ..."."""
+    lower = clean.lower()
+    return "circulaire" in lower or lower.startswith("note aux")
+
+
 def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
     """Extract title and objet."""
     title = ""
@@ -302,21 +314,40 @@ def extract_title_and_objet(lines: list[str]) -> tuple[str, str]:
     in_objet = False
 
     for line in lines[:80]:
-        clean = line.strip()
+        # Strip Markdown heading/bold markers first: Docling emits
+        # "## CIRCULAIRE AUX BANQUES ..." and those markers otherwise end
+        # up in the stored title (Qdrant payload, Neo4j Circular.title)
+        # and defeat the "le gouverneur" check below.
+        clean = strip_markdown(line)
 
-        if not title and "circulaire" in clean.lower():
-            title = clean
-
-        if clean.lower().startswith("objet"):
-            in_objet = True
-            if ":" in clean:
-                objet = clean.split(":", 1)[1].strip()
+        # A title split over two lines ("CIRCULAIRE" / "AUX BANQUES ...
+        # N° 2021-05"): join the bare first line with the next one.
+        if title.lower() == "circulaire" and clean:
+            title = f"{title} {clean}"
             continue
 
-        if in_objet and clean and not any(
+        if not title and _is_title_line(clean):
+            title = clean
+            continue
+
+        if not objet and clean.lower().startswith("objet"):
+            if ":" in clean:
+                objet = clean.split(":", 1)[1].strip()
+            # "Objet : <text>" on one line is complete; only a bare
+            # "Objet :" means the subject is on a following line.
+            in_objet = not objet
+            continue
+
+        # Separator lines such as "***" or "---***---" carry no text.
+        if not re.search(r"\w", clean):
+            continue
+
+        if in_objet and not any(
             clean.lower().startswith(x) for x in ["le gouverneur", "vu ", "décide"]
         ):
-            objet = clean
+            # "Objet" and ":" can sit on separate lines, leaving the
+            # subject line as ": Normes d'adéquation ...".
+            objet = clean.lstrip(":").strip()
             break
 
     return title, objet
